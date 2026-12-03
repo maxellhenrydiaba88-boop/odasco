@@ -3,9 +3,7 @@
 session_start();
 require_once "config.php";
 
-/* =========================================
-   ADMIN ACCESS CONTROL
-========================================= */
+// === ADMIN ACCESS CONTROL === //
 if (
     !isset($_SESSION['admin_id']) ||
     !isset($_SESSION['admin_username']) ||
@@ -16,698 +14,248 @@ if (
     exit;
 }
 
-/* =========================================
-   DIRECTORIES
-========================================= */
-$uploadDir = __DIR__ . "/uploads/";
-
-if (!is_dir($uploadDir)) {
-    mkdir($uploadDir, 0755, true);
-}
-
-/* =========================================
-   FLASH MESSAGE
-========================================= */
-function setFlash($message, $type = "success")
-{
-    $_SESSION['admin_flash'] = [
-        'message' => $message,
-        'type' => $type
-    ];
-}
-
-function getFlash()
-{
-    if (!isset($_SESSION['admin_flash'])) {
-        return null;
-    }
-
-    $flash = $_SESSION['admin_flash'];
-    unset($_SESSION['admin_flash']);
-
-    return $flash;
-}
-
-/* =========================================
-   AJAX / NORMAL RESPONSE
-========================================= */
-function respond($success, $message)
-{
-    if (
-        isset($_SERVER['HTTP_X_REQUESTED_WITH']) &&
-        strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest'
-    ) {
-        if ($success) {
-            setFlash($message, "success");
-        }
-
-        header("Content-Type: application/json; charset=UTF-8");
-
-        echo json_encode([
-            'success' => $success,
-            'message' => $message
-        ]);
-
-        exit;
-    }
-
-    setFlash($message, $success ? "success" : "error");
-
-    header("Location: admin_Officials.php");
-    exit;
-}
-
-/* =========================================
-   IMAGE UPLOAD
-========================================= */
-function uploadAdminPicture($file, $uploadDir)
-{
-    if (
-        !isset($file) ||
-        !isset($file['error']) ||
-        $file['error'] === UPLOAD_ERR_NO_FILE
-    ) {
-        return null;
-    }
-
-    if ($file['error'] !== UPLOAD_ERR_OK) {
-        throw new Exception("Picture upload failed.");
-    }
-
-    if ($file['size'] > 5 * 1024 * 1024) {
-        throw new Exception("Picture must not exceed 5MB.");
-    }
-
-    if (!is_uploaded_file($file['tmp_name'])) {
-        throw new Exception("Invalid picture upload.");
-    }
-
-    $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $mime = $finfo->file($file['tmp_name']);
-
-    $allowed = [
-        'image/jpeg' => 'jpg',
-        'image/png'  => 'png',
-        'image/gif'  => 'gif',
-        'image/webp' => 'webp'
-    ];
-
-    if (!isset($allowed[$mime])) {
-        throw new Exception(
-            "Only JPG, PNG, GIF and WEBP pictures are allowed."
-        );
-    }
-
-    $filename = "admin_" . bin2hex(random_bytes(12)) . "." . $allowed[$mime];
-
-    $destination = $uploadDir . $filename;
-
-    if (!move_uploaded_file($file['tmp_name'], $destination)) {
-        throw new Exception("Unable to save administrator picture.");
-    }
-
-    return $filename;
-}
-
-/* =========================================
-   DELETE PICTURE
-========================================= */
-function deleteAdminPicture($filename, $uploadDir)
-{
-    if (empty($filename)) {
-        return;
-    }
-
-    $filename = basename($filename);
-    $path = $uploadDir . $filename;
-
-    if (is_file($path)) {
-        unlink($path);
-    }
-}
-
-/* =========================================
-   ADD ADMINISTRATOR
-========================================= */
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_admin'])) {
-
-    $newPicture = null;
-
-    try {
-
-        $adminName = trim($_POST['admin_name'] ?? '');
-        $position = trim($_POST['position'] ?? '');
-        $password = $_POST['password'] ?? '';
-
-        if ($adminName === '' || $position === '' || $password === '') {
-            throw new Exception("Please complete all required fields.");
-        }
-
-        if (strlen($password) < 8) {
-            throw new Exception("Password must contain at least 8 characters.");
-        }
-
-        $allowedPositions = [
-            "Administrator",
-            "EC Official",
-            "System Administrator"
-        ];
-
-        if (!in_array($position, $allowedPositions, true)) {
-            throw new Exception("Please select a valid administrator position.");
-        }
-
-        $check = $pdo->prepare(
-            "SELECT id FROM admins WHERE username = ?"
-        );
-
-        $check->execute([$adminName]);
-
-        if ($check->fetch()) {
-            throw new Exception(
-                "An administrator with this name already exists."
-            );
-        }
-
-        $newPicture = uploadAdminPicture(
-            $_FILES['picture'] ?? null,
-            $uploadDir
-        );
-
-        if (!$newPicture) {
-            throw new Exception("Please select an administrator picture.");
-        }
-
-        $hashedPassword = password_hash(
-            $password,
-            PASSWORD_DEFAULT
-        );
-
-        $stmt = $pdo->prepare("
-            INSERT INTO admins (username, position, image, password)
-            VALUES (?, ?, ?, ?)
-        ");
-
-        $stmt->execute([
-            $adminName,
-            $position,
-            $newPicture,
-            $hashedPassword
-        ]);
-
-        respond(true, "Administrator added successfully.");
-
-    } catch (Exception $e) {
-
-        if ($newPicture) {
-            deleteAdminPicture($newPicture, $uploadDir);
-        }
-
-        respond(false, $e->getMessage());
-    }
-}
-
-/* =========================================
-   UPDATE ADMINISTRATOR
-========================================= */
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_admin'])) {
-
-    $newPicture = null;
-
-    try {
-
-        $id = (int)($_POST['admin_id'] ?? 0);
-        $adminName = trim($_POST['admin_name'] ?? '');
-        $position = trim($_POST['position'] ?? '');
-        $password = $_POST['password'] ?? '';
-
-        if ($id <= 0 || $adminName === '' || $position === '') {
-            throw new Exception(
-                "Please complete the administrator details."
-            );
-        }
-
-        $allowedPositions = [
-            "Administrator",
-            "EC Official",
-            "System Administrator"
-        ];
-
-        if (!in_array($position, $allowedPositions, true)) {
-            throw new Exception("Please select a valid administrator position.");
-        }
-
-        $stmt = $pdo->prepare(
-            "SELECT * FROM admins WHERE id = ?"
-        );
-
-        $stmt->execute([$id]);
-
-        $existing = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if (!$existing) {
-            throw new Exception("Administrator not found.");
-        }
-
-        $check = $pdo->prepare("
-            SELECT id FROM admins
-            WHERE username = ? AND id != ?
-        ");
-
-        $check->execute([$adminName, $id]);
-
-        if ($check->fetch()) {
-            throw new Exception(
-                "Another administrator already uses this name."
-            );
-        }
-
-        if ($password !== '' && strlen($password) < 8) {
-            throw new Exception(
-                "Password must contain at least 8 characters."
-            );
-        }
-
-        $newPicture = uploadAdminPicture(
-            $_FILES['picture'] ?? null,
-            $uploadDir
-        );
-
-        $picture = $newPicture ?: $existing['image'];
-
-        if ($password !== '') {
-
-            $hashedPassword = password_hash(
-                $password,
-                PASSWORD_DEFAULT
-            );
-
-            $stmt = $pdo->prepare("
-                UPDATE admins
-                SET username = ?, position = ?, image = ?, password = ?
-                WHERE id = ?
-            ");
-
-            $stmt->execute([
-                $adminName,
-                $position,
-                $picture,
-                $hashedPassword,
-                $id
-            ]);
-
-        } else {
-
-            $stmt = $pdo->prepare("
-                UPDATE admins
-                SET username = ?, position = ?, image = ?
-                WHERE id = ?
-            ");
-
-            $stmt->execute([
-                $adminName,
-                $position,
-                $picture,
-                $id
-            ]);
-        }
-
-        if ($newPicture && !empty($existing['image'])) {
-            deleteAdminPicture(
-                $existing['image'],
-                $uploadDir
-            );
-        }
-
-        respond(true, "Administrator updated successfully.");
-
-    } catch (Exception $e) {
-
-        if ($newPicture) {
-            deleteAdminPicture($newPicture, $uploadDir);
-        }
-
-        respond(false, $e->getMessage());
-    }
-}
-
-/* =========================================
-   DELETE ADMINISTRATOR
-========================================= */
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_admin'])) {
-
-    try {
-
-        $id = (int)($_POST['admin_id'] ?? 0);
-
-        if ($id <= 0) {
-            throw new Exception("Invalid administrator.");
-        }
-
-        if ($id === (int)$_SESSION['admin_id']) {
-            throw new Exception(
-                "You cannot delete the administrator account currently in use."
-            );
-        }
-
-        $stmt = $pdo->prepare(
-            "SELECT image FROM admins WHERE id = ?"
-        );
-
-        $stmt->execute([$id]);
-
-        $admin = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if (!$admin) {
-            throw new Exception("Administrator not found.");
-        }
-
-        $stmt = $pdo->prepare(
-            "DELETE FROM admins WHERE id = ?"
-        );
-
-        $stmt->execute([$id]);
-
-        deleteAdminPicture($admin['image'], $uploadDir);
-
-        respond(true, "Administrator removed successfully.");
-
-    } catch (Exception $e) {
-
-        respond(false, $e->getMessage());
-    }
-}
-
-/* =========================================
-   FETCH ADMIN FOR EDITING
-========================================= */
-$editAdmin = null;
-
-if (isset($_GET['edit'])) {
-
-    $id = (int)$_GET['edit'];
-
-    $stmt = $pdo->prepare(
-        "SELECT * FROM admins WHERE id = ?"
-    );
-
-    $stmt->execute([$id]);
-
-    $editAdmin = $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
-/* =========================================
-   FETCH ALL ADMINISTRATORS
-========================================= */
-$stmt = $pdo->query("
-    SELECT id, username, position, image
-    FROM admins
-    ORDER BY id DESC
-");
-
-$admins = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-$flash = getFlash();
-
-/* =========================================
-   HTML ESCAPING
-========================================= */
-function h($value)
-{
-    return htmlspecialchars(
-        (string)$value,
-        ENT_QUOTES,
-        'UTF-8'
-    );
-}
+$admin_username = htmlspecialchars(
+    $_SESSION['admin_username'],
+    ENT_QUOTES,
+    'UTF-8'
+);
 ?>
 
 <!DOCTYPE html>
+
 <html lang="en">
 
 <head>
 
 <meta charset="UTF-8">
-
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-<title>Administrator Management Dashboard</title>
+<title>Admin Dashboard</title>
 
-<link rel="icon" href="pics/favicon.png">
+<link rel="icon" type="image/png" href="pics/favicon.png">
+<meta name="theme-color" content="#023202">
 
 <style>
 
+/* === GLOBAL SETTINGS === */
 * {
     box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+}
+
+html {
+    width: 100%;
+    overflow-x: hidden;
 }
 
 body {
-    font-family: Arial, sans-serif;
-    background: #f3f5f3;
-    color: #222;
+    font-family: "Segoe UI", Arial, sans-serif;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    background: #f2f4f6;
+    overflow-x: hidden;
 }
 
-/* HEADER */
-header {
-    background: rgb(2, 40, 2);
+/* === HEADER === */
+.top-header {
+    min-height: 90px;
+    width: 100%;
+    background: rgb(2, 50, 2);
     color: white;
-    padding: 18px 25px;
-    border-bottom: 5px solid #d4af37;
     display: flex;
     align-items: center;
-    justify-content: center;
-    position: relative;
-    min-height: 105px;
+    justify-content: space-between;
+    padding: 10px 20px;
+    border-bottom: 4px solid gold;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    gap: 15px;
 }
 
-header img {
-    width: 75px;
-    height: 75px;
-    object-fit: contain;
-    position: absolute;
-    left: 30px;
+.header-left {
+    flex-shrink: 0;
 }
 
-header h1 {
+.header-left img {
+    width: 65px;
+    height: 65px;
+    border-radius: 50%;
+    border: 3px solid gold;
+    object-fit: cover;
+    display: block;
+}
+
+.header-center {
+    flex: 1;
     text-align: center;
-    font-size: 25px;
+    min-width: 0;
 }
 
-/* MAIN CONTAINER */
-.container {
-    width: 94%;
-    max-width: 1250px;
-    margin: 30px auto;
+.header-center h1 {
+    font-size: 1.6rem;
+    letter-spacing: 1px;
+    margin: 0;
+    line-height: 1.3;
 }
 
-/* PANELS */
-.panel {
-    background: white;
-    border: 2px solid #d4af37;
-    border-radius: 12px;
-    padding: 25px;
-    margin-bottom: 25px;
-    box-shadow: 0 3px 12px rgba(0,0,0,0.08);
-}
-
-.panel h2 {
-    color: #064b20;
-    margin-bottom: 20px;
-    border-bottom: 2px solid #222;
-    padding-bottom: 12px;
-    font-size: 21px;
-}
-
-/* FORM */
-.form-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 18px;
-}
-
-.form-group {
+.header-right {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    flex-shrink: 0;
 }
 
-.form-group label {
+.header-right p {
+    font-size: 1rem;
     font-weight: bold;
-    margin-bottom: 8px;
-    color: #333;
+    margin: 0;
+    white-space: nowrap;
 }
 
-.form-group input,
-.form-group select {
-    width: 100%;
-    padding: 12px;
-    border: 1px solid #aaa;
-    border-radius: 6px;
-    font-size: 15px;
-    background: #fff;
-}
-
-.form-group input:focus,
-.form-group select:focus {
-    outline: none;
-    border-color: #08752e;
-    box-shadow: 0 0 4px rgba(8,117,46,0.3);
-}
-
-.full-width {
-    grid-column: 1 / -1;
-}
-
-/* BUTTONS */
-button {
+.sidebar-toggle {
+    display: none;
+    background: rgb(226, 226, 3);
+    color: black;
     border: none;
+    padding: 6px 12px;
+    font-size: 1.3rem;
     cursor: pointer;
-    padding: 11px 20px;
     border-radius: 5px;
-    font-size: 14px;
-    font-weight: bold;
 }
 
-button:disabled {
-    opacity: 0.65;
-    cursor: not-allowed;
-}
-
-.add-btn {
-    background: #08752e;
-    color: white;
-    border: 1px solid #d4af37;
-}
-
-.add-btn:hover {
-    background: #04551f;
-}
-
-.edit-btn {
-    background: #0877c9;
-    color: white;
-}
-
-.delete-btn {
-    background: #d62828;
-    color: white;
-}
-
-.cancel-btn {
-    background: #666;
-    color: white;
-}
-
-/* SEARCH */
-.search-box {
-    width: 100%;
-    padding: 12px;
-    margin-bottom: 18px;
-    border: 1px solid #aaa;
-    border-radius: 6px;
-    font-size: 15px;
-}
-
-/* TABLE */
-.table-wrapper {
-    overflow-x: auto;
-    width: 100%;
-}
-
-table {
-    width: 100%;
-    border-collapse: collapse;
-    min-width: 650px;
-}
-
-thead {
-    background: #064b20;
-    color: white;
-}
-
-th, td {
-    padding: 13px 12px;
-    border: 1px solid #ddd;
-    text-align: center;
-}
-
-tbody tr:nth-child(even) {
-    background: #f5f8f5;
-}
-
-tbody tr:hover {
-    background: #edf5ed;
-}
-
-.admin-picture {
-    width: 55px;
-    height: 55px;
-    object-fit: cover;
-    border-radius: 50%;
-    border: 2px solid #d4af37;
-}
-
-.action-buttons {
+/* === MAIN LAYOUT === */
+main {
     display: flex;
-    justify-content: center;
-    gap: 8px;
+    min-height: calc(100vh - 90px);
+    width: 100%;
 }
 
-.action-buttons a {
-    text-decoration: none;
+/* === SIDEBAR === */
+aside {
+    width: 240px;
+    min-width: 240px;
+    background: #002000;
+    color: white;
+    min-height: calc(100vh - 90px);
+    padding-top: 20px;
+    border-right: 3px solid gold;
+    position: relative;
+    flex-shrink: 0;
 }
 
-/* EDIT PANEL */
-.edit-panel {
-    background: #fffdf4;
-    border: 2px solid #d4af37;
-    border-radius: 10px;
-    padding: 20px;
-    margin-bottom: 25px;
-}
-
-.current-picture {
-    width: 90px;
-    height: 90px;
-    object-fit: cover;
-    border-radius: 50%;
-    border: 3px solid #d4af37;
-    margin-bottom: 10px;
-}
-
-/* =========================================
-   FLASH MESSAGE - SLIDE ANIMATION
-========================================= */
-.message {
-    padding: 13px 18px;
-    margin-bottom: 20px;
-    border-radius: 6px;
-    font-weight: bold;
+aside h2 {
     text-align: center;
+    font-size: 1.2rem;
+    margin-bottom: 15px;
+    border-bottom: 1px solid gold;
+    padding-bottom: 10px;
+}
+
+aside ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+aside li {
+    padding: 12px 18px;
+    font-size: 1.05rem;
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+    transition: 0.2s;
+}
+
+aside li:hover {
+    background: rgb(0, 0, 0);
+    border-left: 6px solid gold;
+    padding-left: 9px;
+    border-radius: 7px;
+}
+
+aside a {
+    color: white;
+    text-decoration: none;
+    display: block;
+}
+
+/* === SIDEBAR FOOTER === */
+aside .footer {
+    font-size: .8rem;
+    text-align: center;
+    padding: 10px;
+    border-top: 1px solid gold;
+    margin-top: 30px;
+    line-height: 1.7;
+}
+
+/* === CONTENT AREA === */
+section {
+    flex: 1;
+    min-width: 0;
+    background: rgb(255, 255, 255);
+    padding: 30px;
+}
+
+/* === DASHBOARD GRID === */
+.grid-menu {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 30px;
+    width: 100%;
+}
+
+/* === DASHBOARD CARDS === */
+.card {
+    height: 260px;
+    min-width: 0;
+    border-radius: 12px;
+    background: #003300;
+    color: white;
+    box-shadow: 0 6px 15px rgba(10, 10, 10);
+    background-repeat: no-repeat;
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    transition: 0.2s;
+    text-decoration: none;
+    display: block;
+    overflow: hidden;
     opacity: 0;
-    transform: translateX(120%);
-    animation: slideMessageIn 0.7s ease forwards;
+    animation: summaryCardSlideIn 0.85s ease-out forwards;
 }
 
-.message.success {
-    background: #d4edda;
-    color: #155724;
-    border: 1px solid #b1dfbb;
+/* === STAGGERED ANIMATION DELAYS === */
+.card1 {
+    animation-delay: 0.10s;
 }
 
-.message.error {
-    background: #f8d7da;
-    color: #721c24;
-    border: 1px solid #f1b0b7;
+.card2 {
+    animation-delay: 0.35s;
 }
 
-/* SLIDE IN FROM RIGHT */
-@keyframes slideMessageIn {
+.card3 {
+    animation-delay: 0.60s;
+}
+
+.card4 {
+    animation-delay: 0.85s;
+}
+
+.card5 {
+    animation-delay: 1.10s;
+}
+
+.card6 {
+    animation-delay: 1.35s;
+}
+
+/* === LEFT-TO-RIGHT ANIMATION === */
+@keyframes summaryCardSlideIn {
 
     from {
         opacity: 0;
-        transform: translateX(120%);
+        transform: translateX(-65px);
     }
 
     to {
@@ -717,234 +265,341 @@ tbody tr:hover {
 
 }
 
-/* SLIDE OUT TO RIGHT */
-.message.slide-out {
-    animation: slideMessageOut 0.7s ease forwards;
+/* === CARD OVERLAY === */
+.card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+
+    background: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.35) 73%,
+        rgba(0, 50, 0) 25%
+    );
+
+    pointer-events: none;
 }
 
-@keyframes slideMessageOut {
+/* === CARD HEADINGS === */
+.card h3 {
+    position: absolute;
+    bottom: -6px;
+    left: 15px;
+    right: 10px;
+    z-index: 2;
+    font-size: 1.4rem;
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
 
-    from {
-        opacity: 1;
-        transform: translateX(0);
+/* === CARD HOVER === */
+.card:hover {
+    border: 3px solid gold;
+    transform: translateY(-4px);
+}
+
+/* === BACKGROUND IMAGES === */
+.card1 {
+    background-image: url("pics/entrance.jpg");
+}
+
+.card2 {
+    background-image: url("pics/enroll_cand.png");
+}
+
+.card3 {
+    background-image: url("pics/enroll_student.png");
+}
+
+.card4 {
+    background-image: url("pics/collation.jpg");
+}
+
+.card5 {
+    background-image: url("pics/decleration.png");
+}
+
+.card6 {
+    background-image: url("pics/certificate.png");
+}
+
+/* === TABLETS === */
+@media screen and (max-width: 1024px) {
+
+    section {
+        padding: 20px;
     }
 
-    to {
-        opacity: 0;
-        transform: translateX(120%);
+    .grid-menu {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+    }
+
+    .card {
+        height: 230px;
+    }
+
+    .header-center h1 {
+        font-size: 1.35rem;
     }
 
 }
 
-/* RESPONSIVE */
-@media(max-width: 700px) {
+/* === MOBILE DEVICES === */
+@media screen and (max-width: 768px) {
 
-    header {
-        padding: 15px;
-        min-height: 90px;
+    /* HEADER */
+
+    .top-header {
+        min-height: 80px;
+        padding: 8px 12px;
+        gap: 8px;
     }
 
-    header img {
-        width: 48px;
-        height: 48px;
-        left: 12px;
+    .header-left img {
+        width: 50px;
+        height: 50px;
     }
 
-    header h1 {
-        font-size: 17px;
-        margin-left: 45px;
+    .header-center h1 {
+        font-size: clamp(13px, 2.8vw, 20px);
+        letter-spacing: 0;
     }
 
-    .container {
-        width: 96%;
-        margin: 18px auto;
+    .header-right {
+        gap: 7px;
     }
 
-    .panel {
-        padding: 16px;
+    .header-right p {
+        font-size: 12px;
     }
 
-    .form-grid {
-        grid-template-columns: 1fr;
+    .sidebar-toggle {
+        display: block;
+        padding: 6px 10px;
+        font-size: 20px;
+        border-radius: 5px;
+        flex-shrink: 0;
     }
 
-    .full-width {
-        grid-column: auto;
+    /* === MAIN === */
+    main {
+        min-height: calc(100vh - 80px);
+        display: block;
     }
 
-    .action-buttons {
-        flex-direction: column;
-    }
-}
-
-/* TABLETS */
-@media(max-width: 900px) {
-
-    .container {
-        width: 96%;
-    }
-
-}
-
-/* STANDARD MOBILE PHONES */
-@media(max-width: 480px) {
-
-    header {
-        min-height: 82px;
-        padding: 12px 8px;
+    /* === SIDEBAR === */
+    aside {
+        position: fixed;
+        left: -260px;
+        top: 0;
+        width: 250px;
+        min-width: 250px;
+        height: 100vh;
+        min-height: 100vh;
+        overflow-y: auto;
+        transition: left 0.3s ease;
+        z-index: 2000;
+        border-right: 3px solid gold;
+        padding-bottom: 20px;
     }
 
-    header img {
-        width: 43px;
-        height: 43px;
-        left: 9px;
+    aside.open {
+        left: 0;
     }
 
-    header h1 {
-        font-size: 16px;
-        padding-left: 48px;
-        padding-right: 5px;
-        line-height: 1.35;
+    aside .footer {
+        position: static;
+        margin-top: 30px;
     }
 
-    .container {
-        width: 95%;
-        margin: 15px auto;
-    }
-
-    .panel {
-        padding: 13px;
-        border-radius: 9px;
-    }
-
-    .panel h2 {
-        font-size: 17px;
-    }
-
-    .form-group input,
-    .form-group select,
-    .search-box {
-        font-size: 16px;
-    }
-
-    button {
-        min-height: 44px;
-        padding: 11px 14px;
-    }
-
-    .full-width button {
+    section {
         width: 100%;
-        margin-bottom: 7px;
+        padding: 18px;
     }
 
-    .admin-picture {
-        width: 48px;
-        height: 48px;
+    .grid-menu {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 15px;
     }
 
-    th, td {
-        padding: 10px 8px;
-        font-size: 13px;
+    .card {
+        height: 220px;
+        border-radius: 12px;
+    }
+
+    .card h3 {
+        font-size: 1.1rem;
+        left: 10px;
+        right: 8px;
+    }
+
+    .card::after {
+        border-radius: 12px;
     }
 
 }
 
-/* SMALL MOBILE PHONES */
-@media(max-width: 375px) {
+/* === STANDARD SMARTPHONES === */
+@media screen and (max-width: 600px) {
 
-    header {
-        min-height: 76px;
-        padding: 10px 5px;
+    .top-header {
+        min-height: 75px;
+        padding: 7px 9px;
     }
 
-    header img {
-        width: 37px;
-        height: 37px;
-        left: 7px;
+    .header-left img {
+        width: 45px;
+        height: 45px;
+        border-width: 2px;
     }
 
-    header h1 {
-        font-size: 14px;
-        padding-left: 42px;
-        padding-right: 3px;
+    .header-center h1 {
+        font-size: clamp(12px, 3vw, 17px);
+        line-height: 1.3;
     }
 
-    .container {
-        width: 96%;
-        margin: 12px auto;
+    .header-right p {
+        font-size: 11px;
     }
 
-    .panel {
-        padding: 11px;
+    .sidebar-toggle {
+        font-size: 18px;
+        padding: 5px 9px;
     }
 
-    .panel h2 {
+    section {
+        padding: 12px;
+    }
+
+    .grid-menu {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    .card {
+        height: 190px;
+        border-radius: 10px;
+    }
+
+    .card h3 {
+        font-size: 1rem;
+        left: 9px;
+        right: 7px;
+        bottom: -5px;
+    }
+
+}
+
+/* === EXTRA SMALL SMARTPHONES === */
+@media screen and (max-width: 375px) {
+
+    .top-header {
+        min-height: 68px;
+        padding: 6px;
+        gap: 5px;
+    }
+
+    .header-left img {
+        width: 38px;
+        height: 38px;
+    }
+
+    .header-center h1 {
+        font-size: 11px;
+        letter-spacing: 0;
+    }
+
+    .header-right {
+        gap: 4px;
+    }
+
+    .header-right p {
+        font-size: 9px;
+    }
+
+    .sidebar-toggle {
         font-size: 16px;
+        padding: 5px 7px;
     }
 
-    .form-group label {
-        font-size: 13px;
-    }
-
-    button {
-        font-size: 13px;
-    }
-
-    .admin-picture {
-        width: 43px;
-        height: 43px;
-    }
-
-}
-
-/* VERY SMALL SCREENS */
-@media(max-width: 320px) {
-
-    header h1 {
-        font-size: 13px;
-    }
-
-    .panel {
+    section {
         padding: 9px;
     }
 
-    .container {
-        width: 97%;
+    .grid-menu {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 9px;
+    }
+
+    .card {
+        height: 155px;
+        border-radius: 9px;
+    }
+
+    .card h3 {
+        font-size: 0.85rem;
+        left: 7px;
+        right: 6px;
     }
 
 }
 
-/* MOBILE LANDSCAPE */
-@media(max-height: 500px) and (orientation: landscape) {
+/* === VERY SMALL SCREENS === */
+@media screen and (max-width: 320px) {
 
-    header {
-        min-height: 75px;
-        padding: 10px;
+    .header-center h1 {
+        font-size: 10px;
     }
 
-    header img {
-        width: 48px;
-        height: 48px;
+    .header-right p {
+        font-size: 8px;
     }
 
-    header h1 {
-        font-size: 19px;
+    .card {
+        height: 140px;
     }
 
-    .container {
-        margin-top: 15px;
+    .card h3 {
+        font-size: 0.75rem;
     }
 
 }
 
-/* ACCESSIBILITY */
-@media(prefers-reduced-motion: reduce) {
+/* === LANDSCAPE MOBILE DEVICES === */
+@media screen and (max-width: 950px) and (orientation: landscape) {
 
-    .message,
-    .message.slide-out {
-        animation: none;
+    .top-header {
+        min-height: 70px;
+    }
+
+    .header-left img {
+        width: 42px;
+        height: 42px;
+    }
+
+    .grid-menu {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .card {
+        height: 180px;
+    }
+
+}
+
+/* === ACCESSIBILITY: REDUCED MOTION === */
+@media (prefers-reduced-motion: reduce) {
+
+    .card {
         opacity: 1;
+        animation: none;
         transform: none;
+    }
+
+    aside {
+        transition: none;
     }
 
 }
@@ -955,516 +610,183 @@ tbody tr:hover {
 
 <body>
 
-<header>
+<!-- ===  HEADER === -->
+<header class="top-header">
 
-    <img src="pics/ec.png" alt="Electoral Commission Logo">
+    <div class="header-left">
 
-    <h1>Administrator Management Dashboard</h1>
+        <img src="pics/ec.png" alt="Election Logo">
+
+    </div>
+
+    <div class="header-center">
+
+        <h1>ODASCO ELECTORAL ADMIN DASHBOARD</h1>
+
+    </div>
+
+    <div class="header-right">
+
+        <p>
+            Welcome,
+            <strong><?php echo $admin_username; ?></strong>
+        </p>
+
+        <button
+            class="sidebar-toggle"
+            type="button"
+            aria-label="Toggle navigation menu"
+            aria-expanded="false"
+        >
+            ☰
+        </button>
+
+    </div>
 
 </header>
 
-<div class="container">
+<!-- === MAIN LAYOUT === -->
+<main>
 
-    <?php if ($flash): ?>
+    <!-- SIDEBAR -->
 
-        <div class="message <?= h($flash['type']) ?>" id="flashMessage">
+    <aside>
 
-            <?= h($flash['message']) ?>
+        <h2>ADMIN PANEL</h2>
+
+        <ul>
+
+            <a href="admin_Officials.php">
+                <li>Administrators Dashboard</li>
+            </a>
+
+            <a href="ui.php">
+                <li>Enroll Candidate Dashboard</li>
+            </a>
+
+            <a href="students_voters.php">
+                <li>Enroll Student Dashboard</li>
+            </a>
+
+            <a href="ec_staff.php">
+                <li>Collation Dashboard</li>
+            </a>
+
+            <a href="statistical.php">
+                <li>Statisticals Dashboard</li>
+            </a>
+
+            <a href="certificate-generator.php">
+                <li>Certificate Dashboard</li>
+            </a>
+
+            <li>
+                <a href="logout.php">Logout</a>
+            </li>
+
+        </ul>
+
+        <!-- === SIDEBAR FOOTER === -->
+        <div class="footer"> Developed by DordiaTech © 2026 eVote <br>
+          Contact: 0557400199 <br>
+            Email: dordiaTech613@gmail.com
 
         </div>
 
-    <?php endif; ?>
+    </aside>
 
+    <!-- === DASHBOARD CARDS === -->
+    <section class="grid-menu">
 
-    <!-- ADD ADMINISTRATOR -->
+        <a href="admin_Officials.php" class="card card1">
+            <h3>Administrators Dashboard</h3>
+        </a>
 
-    <?php if (!$editAdmin): ?>
+        <a href="ui.php" class="card card2">
+            <h3>Enroll Candidate Dashboaord</h3>
+        </a>
 
-    <section class="panel">
+        <a href="students_voters.php" class="card card3">
+            <h3>Enroll Student Dashboard</h3>
+        </a>
 
-        <h2>Add Administrator</h2>
+        <a href="ec_staff.php" class="card card4">
+            <h3>Collation Dashboard</h3>
+        </a>
 
-        <form method="POST" enctype="multipart/form-data" data-ajax="true">
+        <a href="statistical.php" class="card card5">
+            <h3>Statisticals Dashboard</h3>
+        </a>
 
-            <div class="form-grid">
-
-                <div class="form-group">
-
-                    <label>Administrator Name</label>
-
-                    <input
-                        type="text"
-                        name="admin_name"
-                        placeholder="Enter administrator name"
-                        required
-                    >
-
-                </div>
-
-                <div class="form-group">
-
-                    <label>Position</label>
-
-                    <select name="position" required>
-
-                        <option value="">Select Position</option>
-                        <option value="Administrator">Administrator</option>
-                        <option value="EC Official">EC Official</option>
-                        <option value="System Administrator">System Administrator</option>
-
-                    </select>
-
-                </div>
-
-                <div class="form-group">
-
-                    <label>Picture</label>
-
-                    <input
-                        type="file"
-                        name="picture"
-                        accept=".jpg,.jpeg,.png,.gif,.webp"
-                        required
-                    >
-
-                </div>
-
-                <div class="form-group">
-
-                    <label>Login Password</label>
-
-                    <input
-                        type="password"
-                        name="password"
-                        placeholder="Enter login password"
-                        minlength="8"
-                        required
-                    >
-
-                </div>
-
-                <div class="full-width">
-
-                    <button
-                        type="submit"
-                        name="add_admin"
-                        value="1"
-                        class="add-btn">
-
-                        Add Administrator
-
-                    </button>
-
-                </div>
-
-            </div>
-
-        </form>
+        <a href="certificate-generator.php" class="card card6">
+            <h3>Certificate Dashboard</h3>
+        </a>
 
     </section>
 
-    <?php endif; ?>
+</main>
 
-
-    <!-- EDIT ADMINISTRATOR -->
-
-    <?php if ($editAdmin): ?>
-
-    <section class="edit-panel">
-
-        <h2 style="color:#064b20; margin-bottom:20px;">
-
-            Edit Administrator
-
-        </h2>
-
-        <form method="POST" enctype="multipart/form-data" data-ajax="true">
-
-            <input
-                type="hidden"
-                name="admin_id"
-                value="<?= (int)$editAdmin['id'] ?>"
-            >
-
-            <div class="form-grid">
-
-                <div class="form-group">
-
-                    <label>Administrator Name</label>
-
-                    <input
-                        type="text"
-                        name="admin_name"
-                        value="<?= h($editAdmin['username']) ?>"
-                        required
-                    >
-
-                </div>
-
-                <div class="form-group">
-
-                    <label>Position</label>
-
-                    <select name="position" required>
-
-                        <option value="Administrator"
-                            <?= $editAdmin['position'] === 'Administrator' ? 'selected' : '' ?>>
-
-                            Administrator
-
-                        </option>
-
-                        <option value="EC Official"
-                            <?= $editAdmin['position'] === 'EC Official' ? 'selected' : '' ?>>
-
-                            EC Official
-
-                        </option>
-
-                        <option value="System Administrator"
-                            <?= $editAdmin['position'] === 'System Administrator' ? 'selected' : '' ?>>
-
-                            System Administrator
-
-                        </option>
-
-                    </select>
-
-                </div>
-
-                <div class="form-group">
-
-                    <label>Current Picture</label>
-
-                    <?php if (!empty($editAdmin['image'])): ?>
-
-                        <img
-                            src="uploads/<?= h(basename($editAdmin['image'])) ?>"
-                            class="current-picture"
-                            alt="Administrator picture"
-                        >
-
-                    <?php else: ?>
-
-                        <p>No picture uploaded.</p>
-
-                    <?php endif; ?>
-
-                    <input
-                        type="file"
-                        name="picture"
-                        accept=".jpg,.jpeg,.png,.gif,.webp"
-                    >
-
-                </div>
-
-                <div class="form-group">
-
-                    <label>New Password (Optional)</label>
-
-                    <input
-                        type="password"
-                        name="password"
-                        placeholder="Leave blank to keep current password"
-                        minlength="8"
-                    >
-
-                </div>
-
-                <div class="full-width">
-
-                    <button
-                        type="submit"
-                        name="update_admin"
-                        value="1"
-                        class="add-btn">
-
-                        Update Administrator
-
-                    </button>
-
-                    <button
-                        type="button"
-                        class="cancel-btn"
-                        onclick="window.location.href='admin_Officials.php'">
-
-                        Cancel
-
-                    </button>
-
-                </div>
-
-            </div>
-
-        </form>
-
-    </section>
-
-    <?php endif; ?>
-
-
-    <!-- ADMINISTRATOR REGISTER -->
-
-    <section class="panel">
-
-        <h2>Administrator Register</h2>
-
-        <input
-            type="text"
-            id="searchInput"
-            class="search-box"
-            placeholder="Search administrator name or position..."
-        >
-
-        <div class="table-wrapper">
-
-            <table id="adminTable">
-
-                <thead>
-
-                    <tr>
-                        <th>Picture</th>
-                        <th>Administrator Name</th>
-                        <th>Position</th>
-                        <th>Action</th>
-                    </tr>
-
-                </thead>
-
-                <tbody>
-
-                <?php if (count($admins) > 0): ?>
-
-                    <?php foreach ($admins as $admin): ?>
-
-                    <tr>
-
-                        <td>
-
-                            <?php if (!empty($admin['image'])): ?>
-
-                                <img
-                                    src="uploads/<?= h(basename($admin['image'])) ?>"
-                                    class="admin-picture"
-                                    alt="Administrator picture"
-                                >
-
-                            <?php else: ?>
-
-                                <span>No Picture</span>
-
-                            <?php endif; ?>
-
-                        </td>
-
-                        <td><?= h($admin['username']) ?></td>
-
-                        <td><?= h($admin['position']) ?></td>
-
-                        <td>
-
-                            <div class="action-buttons">
-
-                                <a href="?edit=<?= (int)$admin['id'] ?>">
-
-                                    <button type="button" class="edit-btn">
-
-                                        Edit
-
-                                    </button>
-
-                                </a>
-
-                                <form
-                                    method="POST"
-                                    data-ajax="true"
-                                    onsubmit="return confirm('Are you sure you want to remove this administrator?');">
-
-                                    <input
-                                        type="hidden"
-                                        name="admin_id"
-                                        value="<?= (int)$admin['id'] ?>"
-                                    >
-
-                                    <button
-                                        type="submit"
-                                        name="delete_admin"
-                                        value="1"
-                                        class="delete-btn">
-
-                                        Delete
-
-                                    </button>
-
-                                </form>
-
-                            </div>
-
-                        </td>
-
-                    </tr>
-
-                    <?php endforeach; ?>
-
-                <?php else: ?>
-
-                    <tr>
-
-                        <td colspan="4">No administrators found.</td>
-
-                    </tr>
-
-                <?php endif; ?>
-
-                </tbody>
-
-            </table>
-
-        </div>
-
-    </section>
-
-</div>
-
-
+<!-- === MOBILE SIDEBAR SCRIPT === -->
 <script>
 
-/* =========================================
-   AJAX FORM SUBMISSION
-========================================= */
+const toggleBtn = document.querySelector('.sidebar-toggle');
 
-document.querySelectorAll('form[data-ajax="true"]').forEach(form => {
+const sidebar = document.querySelector('aside');
 
-    form.addEventListener('submit', async function(e) {
+// === OPEN AND CLOSE SIDEBAR === //
+toggleBtn.addEventListener('click', function () {
 
-        e.preventDefault();
+    sidebar.classList.toggle('open');
 
-        const submitButton = e.submitter;
-        const formData = new FormData(form);
+    toggleBtn.setAttribute(
+        'aria-expanded',
+        sidebar.classList.contains('open')
+    );
 
-        if (submitButton && submitButton.name) {
+});
 
-            formData.append(
-                submitButton.name,
-                submitButton.value
-            );
+// === CLOSE SIDEBAR WHEN A MENU LINK IS SELECTED === //
+document.querySelectorAll('aside a').forEach(function(link) {
 
-        }
+    link.addEventListener('click', function() {
 
-        const originalText = submitButton
-            ? submitButton.textContent
-            : "";
+        sidebar.classList.remove('open');
 
-        if (submitButton) {
-
-            submitButton.disabled = true;
-            submitButton.textContent = "Processing...";
-
-        }
-
-        try {
-
-            const response = await fetch("admin_Officials.php", {
-
-                method: "POST",
-
-                body: formData,
-
-                headers: {
-                    "X-Requested-With": "XMLHttpRequest"
-                }
-
-            });
-
-            if (!response.ok) {
-                throw new Error("Server response error.");
-            }
-
-            const result = await response.json();
-
-            if (result.success) {
-
-                // Reload dashboard to display the saved success message.
-                window.location.href = "admin_Officials.php";
-
-            } else {
-
-                alert(result.message);
-
-                if (submitButton) {
-
-                    submitButton.disabled = false;
-                    submitButton.textContent = originalText;
-
-                }
-
-            }
-
-        } catch (error) {
-
-            alert("An error occurred. Please try again.");
-
-            if (submitButton) {
-
-                submitButton.disabled = false;
-                submitButton.textContent = originalText;
-
-            }
-
-        }
+        toggleBtn.setAttribute('aria-expanded', 'false');
 
     });
 
 });
 
+// === CLOSE SIDEBAR WHEN CLICKING OUTSIDE IT === //
+document.addEventListener('click', function(event) {
 
-/* =========================================
-   LIVE SEARCH
-========================================= */
+    if (
+        sidebar.classList.contains('open') &&
+        !sidebar.contains(event.target) &&
+        !toggleBtn.contains(event.target)
+    ) {
 
-const searchInput = document.getElementById("searchInput");
+        sidebar.classList.remove('open');
 
-if (searchInput) {
+        toggleBtn.setAttribute('aria-expanded', 'false');
 
-    searchInput.addEventListener("input", function() {
+    }
 
-        const search = this.value.toLowerCase();
+});
 
-        document.querySelectorAll("#adminTable tbody tr").forEach(row => {
+// === CLOSE SIDEBAR WHEN ESCAPE IS PRESSED === //
+document.addEventListener('keydown', function(event) {
 
-            row.style.display =
-                row.textContent.toLowerCase().includes(search)
-                ? ""
-                : "none";
+    if (event.key === 'Escape') {
 
-        });
+        sidebar.classList.remove('open');
 
-    });
+        toggleBtn.setAttribute('aria-expanded', 'false');
 
-}
+    }
 
-
-/* =========================================
-   SLIDE-IN AND SLIDE-OUT FLASH MESSAGE
-========================================= */
-
-const flashMessage = document.getElementById("flashMessage");
-
-if (flashMessage) {
-
-    setTimeout(() => {
-
-        flashMessage.classList.add("slide-out");
-
-        setTimeout(() => {
-
-            flashMessage.remove();
-
-        }, 700);
-
-    }, 3000);
-
-}
+});
 
 </script>
 

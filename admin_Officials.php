@@ -470,15 +470,15 @@ body {
 
 /* HEADER */
 header {
-    background: rgb(2, 40, 2);
+    background: rgb(2, 50, 2);
     color: white;
     padding: 18px 25px;
-    border-bottom: 5px solid #d4af37;
     display: flex;
     align-items: center;
     justify-content: center;
     position: relative;
     min-height: 105px;
+     border-bottom: 4px solid gold;
 }
 
 header img {
@@ -487,11 +487,13 @@ header img {
     object-fit: contain;
     position: absolute;
     left: 30px;
+     border-radius: 50%;
+    border: 3px solid gold;
 }
 
 header h1 {
     text-align: center;
-    font-size: 25px;
+    font-size: 1.8rem;
 }
 
 /* MAIN CONTAINER */
@@ -504,7 +506,7 @@ header h1 {
 /* PANELS */
 .panel {
     background: white;
-    border: 2px solid #d4af37;
+    border: 2px solid gold;
     border-radius: 12px;
     padding: 25px;
     margin-bottom: 25px;
@@ -512,7 +514,7 @@ header h1 {
 }
 
 .panel h2 {
-    color: #064b20;
+    color: black;
     margin-bottom: 20px;
     border-bottom: 2px solid #222;
     padding-bottom: 12px;
@@ -574,13 +576,9 @@ button:disabled {
 }
 
 .add-btn {
-    background: #08752e;
+    background: rgb(2, 50, 2);
     color: white;
     border: 1px solid #d4af37;
-}
-
-.add-btn:hover {
-    background: #04551f;
 }
 
 .edit-btn {
@@ -621,7 +619,7 @@ table {
 }
 
 thead {
-    background: #064b20;
+    background: rgb(2, 50, 2);
     color: white;
 }
 
@@ -983,7 +981,7 @@ tbody tr:hover {
 
                 <div class="form-group">
 
-                    <label>Administrator Name</label>
+                    <label> Name </label>
 
                     <input
                         type="text"
@@ -996,7 +994,7 @@ tbody tr:hover {
 
                 <div class="form-group">
 
-                    <label>Position</label>
+                    <label> Position </label>
 
                     <select name="position" required>
 
@@ -1216,10 +1214,10 @@ tbody tr:hover {
                 <thead>
 
                     <tr>
-                        <th>Picture</th>
-                        <th>Administrator Name</th>
-                        <th>Position</th>
-                        <th>Action</th>
+                        <th> Picture </th>
+                        <th> Name </th>
+                        <th> Position </th>
+                        <th> Action </th>
                     </tr>
 
                 </thead>

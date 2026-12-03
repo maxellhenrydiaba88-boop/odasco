@@ -1,5 +1,7 @@
-uploads
+uploads/
 config.php
 pics
 add_candidate_files
 debug.txt
+*.mp4
+*.zip

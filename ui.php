@@ -522,7 +522,7 @@ header {
 
 .header-title {
     text-align: center;
-    font-size: 36px;
+    font-size: 1.8rem;
     font-weight: bold;
     padding: 0 100px;
 }
